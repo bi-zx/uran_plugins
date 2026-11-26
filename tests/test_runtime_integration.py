@@ -82,7 +82,7 @@ def runtime(tmp_path):
         plugin("arbiter", "control", "uran_control_arbiter_plugin.worker",
                ["uran.motion.command.v1", "uran.control-lease.acquire.v1",
                 "uran.control-lease.release.v1", "uran.control-lease.query.v1"],
-               ["motion.control.acquire", "motion.control.release", "motion.control.gateway"],
+               [],  # This arbiter is addressed by instance, as in the device assembly.
                {"backend_instances": {"base": "simulation"}}),
         plugin("task", "tasks", "uran_autotask_plugin.worker",
                ["uran.tasks.command.v1", "uran.operations.cancel.v1"], ["tasks.waypoint"],

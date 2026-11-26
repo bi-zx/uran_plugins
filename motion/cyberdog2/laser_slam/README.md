@@ -14,3 +14,14 @@ bash uran_plugins/motion/cyberdog2/laser_slam/build.bash "$out"
 ```
 
 The indoor mapping launcher selects `build/ordered_slam/mapping` when present. Set `LASER_SLAM_BIN` to select an explicit executable. The board build links Ceres 1.14 from the installed MiVINS shared library. Set `CERES_LIBRARY` to a standalone Ceres 1.14 library on an SDK that supplies one.
+
+
+For an indoor survey with laser-only localization, build the scan matcher in the same prepared directory.
+
+```bash
+bash uran_plugins/motion/cyberdog2/laser_slam/build.bash "$PWD/build/ordered_slam" --scan-only
+```
+
+This produces `build/ordered_slam/laser_mapping`. The scan-only backend links the installed SDK matcher, graph and map services. Its sole sensor input is the raw laser scan.
+
+The ROS parameter `scan_queue_depth` sets the number of pending laser scans. The device default is 5. With a depth of 1, a newer scan replaces a pending scan while the matcher is busy. Pose messages retain the scan acquisition time.

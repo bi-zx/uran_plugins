@@ -23,6 +23,8 @@ def task(tmp_path, kind, *, resurvey=False, points=(), aligned=True, fence=None,
                  "state_reporting":False, "mapping":{"map_database":str(tmp_path/"map.sqlite3"), "fence_clearance_m":0.1,"manage_slam":manage},
                  "straight_drive":{"goal_confirm_frames":1,"goal_latch_s":0.0,**(straight_drive or {})}})
     w.emit_operation = lambda *args: None
+    w.session_commands = []
+    w.dispatch_local = w.session_commands.append
     params = {"map_id":"quad","frame_id":"map","resolution_m":1.0,
               "geofence":fence or polygon(0,0,5,4),"resurvey":resurvey,
               "visit_order":order, "waypoints":[{"waypoint_id":name,**(xy if isinstance(xy,dict) else {"position_m":xy})} for name,xy in points]}
@@ -286,6 +288,11 @@ def test_refused_save_keeps_the_new_grid_out_of_patrol(tmp_path):
         observe(w,"slam_session_state",{"map_id":"quad","operation_id":"run","state":state,"reason":reason})
     pose(w,0.5,0.5)
     assert m.pose is None and not m.slam_ready
+    message = w.session_commands[-1]
+    assert message["message_type"] == "uran.mapping.session-command.v1"
+    assert message["correlation_id"] == "run"
+    assert message["payload"] == {"schema_version":"1.0","operation_id":"run","command":"start",
+                                  "mode":"mapping","map_id":"quad","reference_mode":"geographic"}
     status("ready")
     pose(w,0.5,0.5)
     scan(w)
@@ -293,6 +300,7 @@ def test_refused_save_keeps_the_new_grid_out_of_patrol(tmp_path):
         terrain(w,clear=[(0,0)],walls=[(0,1),(1,0)])
         m.tick()
     assert m.slam_command=="save" and m.has_active_task()
+    assert w.session_commands[-1]["payload"]["command"] == "save"
     assert not m.lease_active and "map" not in m.build_status_payload()
     _,reopened=task(tmp_path,"area_explore",manage=True)
     assert reopened.slam_mode=="mapping" and not reopened.grid.cells
@@ -316,7 +324,8 @@ def test_indoor_mapping_and_patrol_need_no_gps(tmp_path):
     observe(w,"gps_fix",{"latitude_deg":39.0,"longitude_deg":116.0,"fix_type":3})
     observe(w,"map_pose",{"map_id":"quad","x":0.5,"y":0.5,"yaw_deg":0,"odometry_fused":False})
     assert p.pose is None and p.alignment is None
-    pose(w,0.5,0.5)
+    observe(w,"map_pose",{"map_id":"quad","x":0.5,"y":0.5,"yaw_deg":0,"odometry_fused":False,"pose_source":"scan_matching"})
+    assert p.pose["x"] == 0.5
     scan(w)
     for _ in range(2): terrain(w,clear=[(0,0)])
     p.tick()
@@ -537,7 +546,10 @@ def test_exploration_speed_cap_stale_data_and_drop(tmp_path,monkeypatch):
 def test_exploration_uses_a_registered_view_and_new_hazards_veto_it(tmp_path):
     dims = dict(robot_length_m=.6,robot_width_m=.4,safety_margin_m=.15,turn_radius_m=.5,
                 max_speed_mps=.15,default_speed_mps=.15)
-    w,m = task(tmp_path,"area_explore",reference_mode="local",straight_drive=dims)
+    # The dog is centered in the corridor; the neighboring cell center is too close to its boundary.
+    corridor = {"type":"Polygon","coordinates":[[[-1,-.6],[3,-.6],[3,.6],[-1,.6],[-1,-.6]]]}
+    w,m = task(tmp_path,"area_explore",reference_mode="local",straight_drive=dims,boundary_m=corridor)
+    m.margin = .4
     t = time.time_ns()-180_000_000
     def supported(x,stamp,revision=0):
         observe(w,"map_pose",dict(map_id="quad",x=x,y=0.,yaw_deg=0.,odometry_fused=True,
@@ -674,3 +686,18 @@ def test_flat_corridor_keeps_moving_between_delayed_depth_updates(tmp_path,monke
         commands.append(speed)
     first = next(i for i,v in enumerate(commands) if v>0)
     assert all(v>0 for v in commands[first:]) and x>1.5
+
+def test_patrol_at_waypoint_across_cell_corner(tmp_path):
+    worker,_ = task(tmp_path,"area_explore")
+    cells = [(0,0),(1,0),(0,1),(1,1)]
+    for _ in range(2):
+        terrain(worker,clear=cells)
+    worker,mission = task(tmp_path,"map_patrol",points=[("corner",[1.02,1.02])])
+    pose(worker,.98,.98)
+    scan(worker)
+    terrain(worker,clear=cells)
+    mission.tick()
+    assert mission.goal_xy == (1.02,1.02)
+    mission.tick_control()
+    mission.tick()
+    assert mission.visited == ["corner"]

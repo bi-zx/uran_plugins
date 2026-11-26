@@ -69,8 +69,7 @@ class _LocalMoveGateway:
         self.worker.call_local({
             "message_type": "uran.motion.command.v1",
             "correlation_id": command["operation_id"],
-            "target": {"device_id": self.target["device_id"], "instance_id": self.worker.arbiter_instance,
-                       "capability_id": "motion.control.gateway"},
+            "target": {"device_id": self.target["device_id"], "instance_id": self.worker.arbiter_instance},
             "payload": command,
         })
 
@@ -197,6 +196,11 @@ class AutotaskWorker(Worker):
                 "failed" if runtime.stage == "aborted" else "running"))
         sequence = self.event_sequences.get(context.operation_id, 0) + 1
         self.event_sequences[context.operation_id] = sequence
+        if payload.get("slam"):
+            session = {**payload["slam"], "schema_version": "1.0", "map_id": payload["map_id"],
+                       "reference_mode": payload["reference_mode"]}
+            self.dispatch_local({"message_type": "uran.mapping.session-command.v1",
+                                 "correlation_id": context.operation_id, "payload": session})
         self.emit_operation(context.operation_id, sequence, status, dict(payload))
 
     def _write_context_state(self, context: _MissionContext, name: str, value: Any) -> None:
@@ -226,8 +230,7 @@ class AutotaskWorker(Worker):
         self.call_local({
             "message_type": "uran.control-lease.acquire.v1" if acquire else "uran.control-lease.release.v1",
             "correlation_id": f"{context.operation_id}-lease-{now_ns}",
-            "target": {"device_id": context.target["device_id"], "instance_id": self.arbiter_instance,
-                       "capability_id": "motion.control.acquire" if acquire else "motion.control.release"},
+            "target": {"device_id": context.target["device_id"], "instance_id": self.arbiter_instance},
             "payload": document,
         })
 

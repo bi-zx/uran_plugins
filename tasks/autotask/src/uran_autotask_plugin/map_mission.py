@@ -243,7 +243,7 @@ class MapMission:
         return result
 
     def update_pose(self, value, stamp):
-        if self.local and value.get("odometry_fused") is not True:
+        if self.local and value.get("odometry_fused") is not True and value.get("pose_source") != "scan_matching":
             return
         pose = {key: float(value[key]) for key in ("x", "y", "yaw_deg")}
         if not all(map(math.isfinite, pose.values())) or (self.pose and stamp <= self.pose["timestamp_ns"]):
@@ -593,14 +593,21 @@ class MapMission:
         return "patrol" if self.patrol else "explore"
 
     def _unknown_headings(self, cell):
+        origin = self.grid.center(cell)
+        if self.pose and cell == self.grid.cell((self.pose["x"], self.pose["y"])) and self._use_sweep():
+            # The first probe starts at the measured body position, which can lie on a cell edge.
+            origin = self.pose["x"], self.pose["y"]
         for adj, yaw in zip(neighbors(cell), (0,90,180,-90)):
-            if self.map_located:
-                if self._clearance(adj) < self.margin:
-                    continue
-            elif math.dist(self.grid.center(adj), self.start_xy) > self.startup_radius:
+            if adj in self.observed or (not self.resurvey and adj in self.grid.cells):
                 continue
-            if adj not in self.observed and (self.resurvey or adj not in self.grid.cells):
-                yield yaw
+            x = origin[0] + (adj[0] - cell[0]) * self.grid.resolution
+            y = origin[1] + (adj[1] - cell[1]) * self.grid.resolution
+            if self.map_located:
+                if self.fence.clearance(x, y) < self.margin:
+                    continue
+            elif math.dist((x, y), self.start_xy) > self.startup_radius:
+                continue
+            yield yaw
 
     def _start_forward_probe(self, cell, headings):
         # A frontier is a direction to inspect. Only the measured braking strip is authorized
@@ -781,14 +788,20 @@ class MapMission:
                 self._observe_from(start)
                 return
         path = path_to(parents, goal)
+        tolerance = min(0.15,self.grid.resolution*0.3)
         leg = first_straight_leg(path)
+        # Already within inspection tolerance across a grid corner. Use the measured
+        # waypoint for the controller's arrival check when the adjoining cells are open.
+        if (self.inspection and len(path) <= 3 and math.dist(xy,target_xy) <= tolerance
+                and all(self._allowed(c,phase) for c in ((start[0],goal[1]),(goal[0],start[1])))):
+            leg = []
         end = leg[-1] if leg else goal
         self.leg = leg or [goal]
         self.goal_xy = target_xy if target_xy is not None and end == goal else self.grid.center(end)
         if end != goal:
             self.inspection = None
         result = self.controller.start(task_id=self.runtime.task_id, target_x=self.goal_xy[0], target_y=self.goal_xy[1],
-            route_start_x=xy[0], route_start_y=xy[1], command_source="mapping", target_tolerance_m=min(0.15,self.grid.resolution*0.3),
+            route_start_x=xy[0], route_start_y=xy[1], command_source="mapping", target_tolerance_m=tolerance,
             goal_kind="inspection" if self.inspection else "transit", requires_stop=bool(self.inspection))
         if not result["accepted"]:
             self._halt("controller_wait")
