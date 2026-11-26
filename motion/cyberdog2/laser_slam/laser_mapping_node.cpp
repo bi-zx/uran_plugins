@@ -22,15 +22,15 @@ protected:
     laser_subscription_.reset();
     std::string topic=get_parameter("laser_scan_topic").as_string();
     if(topic.front()=='/') topic.erase(0,1);
-    rclcpp::SubscriptionOptions options;
-    options.callback_group=callback_laser_subscriber_;
+    // The SDK's start and stop services use the default mutually exclusive group.
+    // Finish the current scan before stop_mapping takes the trajectory snapshot.
     const auto depth = get_parameter("scan_queue_depth").as_int();
     if (depth < 1) {
       RCLCPP_ERROR(get_logger(), "scan_queue_depth must be positive");
       return nav2_util::CallbackReturn::FAILURE;
     }
     laser_subscription_=create_subscription<sensor_msgs::msg::LaserScan>(topic,rclcpp::SensorDataQoS().keep_last(depth),
-      std::bind(&LaserOnlyMapNode::scan,this,std::placeholders::_1),options);
+      std::bind(&LaserOnlyMapNode::scan,this,std::placeholders::_1));
     return status;
   }
 private:
